@@ -1,4 +1,4 @@
-# VibeLease
+# VibeLease-Tinder for flatmates, where you match, chat, and find a place together if the vibe feels right.
 
 VibeLease is a flatmate discovery and pre-lease alignment web application built for students and working professionals in urban India. People often sign 11-month rental agreements without knowing how prospective flatmates handle quiet hours, guests, shared expenses, or early lease exits. VibeLease helps two people surface practical differences early, compare daily routines, and agree on informal household expectations before moving in.
 
