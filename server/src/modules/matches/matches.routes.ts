@@ -103,9 +103,8 @@ matchesRouter.get('/:matchId/ideal-neighbourhoods', requireAuth, async (req, res
         maxPreferredDistanceKm: req.user!.accommodation?.maxPreferredDistanceKm,
       },
       {
+        // Distances and rankings must depend only on the partner's public preferences.
         preferredLocalities: otherUser.accommodation?.preferredLocalities,
-        workplaceLocality: otherUser.accommodation?.workplaceLocality,
-        maxPreferredDistanceKm: otherUser.accommodation?.maxPreferredDistanceKm,
       },
       5
     );

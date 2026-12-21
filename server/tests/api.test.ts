@@ -1,3 +1,5 @@
+import { unlink } from 'node:fs/promises';
+import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
@@ -8,7 +10,7 @@ import { UserModel } from '../src/modules/users/user.model.js';
 import { InteractionModel } from '../src/modules/matches/interaction.model.js';
 import { MatchModel } from '../src/modules/matches/match.model.js';
 import { createApp } from '../src/app.js';
-import { env } from '../src/config/env.js';
+import { env, envSchema } from '../src/config/env.js';
 import { AgreementModel } from '../src/modules/agreements/agreement.model.js';
 import { NotificationModel } from '../src/modules/notifications/notification.model.js';
 
@@ -300,6 +302,34 @@ describe('VibeLease API integration tests', () => {
     expect(candidate.compatibility.overallScore).toBe(100);
   });
 
+  it('restricts uploaded photos and blocked profile actions', async () => {
+    const a = await registerAgent('photo@example.com');
+    const b = await registerAgent('viewer@example.com');
+    const profile = makeOnboardingPayload('looking_for_room', 'Owner');
+    await a.agent.put('/api/users/me/onboarding').set('x-csrf-token', a.csrf).send(profile).expect(200);
+    const upload = await a.agent.post('/api/users/me/photo').set('x-csrf-token', a.csrf)
+      .attach('photo', Buffer.from('test'), 'photo.png').expect(200);
+    const url = upload.body.photoUrl as string;
+    try {
+      await request(app).get(url).expect(401);
+      await a.agent.get(url).expect(200);
+      await b.agent.get(url).expect('Cache-Control', /no-store/).expect(200);
+      profile.basic.photoUrl = url;
+      await b.agent.put('/api/users/me/onboarding').set('x-csrf-token', b.csrf).send(profile).expect(403);
+      await a.agent.post('/api/matches/block').set('x-csrf-token', a.csrf)
+        .send({ targetUserId: b.res.body.user.id }).expect(200);
+      await b.agent.get(url).expect(403);
+      for (const action of ['save-profile', 'recently-viewed']) {
+        for (const [viewer, target] of [[a, b], [b, a]] as const) {
+          await viewer.agent.post('/api/users/me/' + action).set('x-csrf-token', viewer.csrf)
+            .send({ targetUserId: target.res.body.user.id }).expect(403);
+        }
+      }
+    } finally {
+      await unlink(path.join('uploads', path.basename(url)));
+    }
+  });
+
   it('enforces mutual matching, blocks unauthorized chat, and revokes access on block', async () => {
     const a = await registerAgent('a2@example.com');
     const b = await registerAgent('b2@example.com');
@@ -365,6 +395,11 @@ describe('VibeLease API integration tests', () => {
 
     const afterBlock = await b.agent.get(`/api/messages/${matchId}`);
     expect(afterBlock.status).toBe(403);
+
+    // A stale active match cannot override a block.
+    await MatchModel.updateOne({ _id: matchId }, { status: 'active' });
+    await b.agent.get(`/api/messages/${matchId}`).expect(403);
+    expect((await a.agent.get('/api/matches').expect(200)).body.matches).toEqual([]);
   });
 
   it('enforces optimistic concurrency and mutual version acceptance on living agreements', async () => {
@@ -637,6 +672,31 @@ describe('VibeLease API integration tests', () => {
     expect(ideal.status).toBe(200);
     expect(ideal.body.city).toBe('Bengaluru');
     expect(ideal.body.recommendations.length).toBeGreaterThanOrEqual(3);
+    expect(ideal.body.recommendations).toEqual(shared.recommendSharedNeighbourhoods(
+      'Bengaluru',
+      { preferredLocalities: ['Koramangala'], workplaceLocality: 'Indiranagar' },
+      { preferredLocalities: ['HSR Layout'] },
+      5
+    ));
+
+    const changed = await UserModel.updateOne(
+      { _id: blrB.res.body.user.id },
+      { $set: {
+        'accommodation.workplaceLocality': 'Koramangala',
+        'accommodation.maxPreferredDistanceKm': 1,
+      } }
+    );
+    expect(changed.modifiedCount).toBe(1);
+    const again = await blrA.agent.get(`/api/matches/${mRes.body.matchId}/ideal-neighbourhoods`).expect(200);
+    expect(again.body).toEqual(ideal.body);
+  });
+
+  it('requires a dedicated JWT secret in production', () => {
+    const dev = envSchema.parse({});
+    for (const JWT_SECRET of [undefined, dev.JWT_SECRET, ' '.repeat(32)]) {
+      expect(envSchema.safeParse({ NODE_ENV: 'production', JWT_SECRET }).success).toBe(false);
+    }
+    expect(envSchema.safeParse({ NODE_ENV: 'production', JWT_SECRET: 'test-only-production-value' }).success).toBe(true);
   });
 
   it('verifies Google ID tokens, prevents duplicate accounts, and links existing email accounts', async () => {
@@ -687,6 +747,16 @@ describe('VibeLease API integration tests', () => {
       .send({ credential: 'valid-token-2' });
     expect(linkRes.status).toBe(200);
     expect(linkRes.body.user.email).toBe('linked@example.com');
+
+    for (const sub of ['different-sub', 'google-sub-123']) {
+      spy.mockResolvedValueOnce({
+        getPayload: () => ({ sub, email: 'linked@example.com', email_verified: true }),
+      } as never);
+      const rejected = await request(app).post('/api/auth/google')
+        .send({ credential: 'conflicting-token' }).expect(409);
+      expect(rejected.headers['set-cookie']).toBeUndefined();
+    }
+    expect((await UserModel.findOne({ email: 'linked@example.com' }))?.googleSub).toBe('google-sub-456');
 
     spy.mockRestore();
   });

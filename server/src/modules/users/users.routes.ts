@@ -18,6 +18,7 @@ import { AppError } from '../../utils/errors.js';
 import { canonicalPairId } from '../../utils/pair.js';
 import { InteractionModel } from '../matches/interaction.model.js';
 import { MatchModel } from '../matches/match.model.js';
+import { assertTargetUserValid } from '../matches/matches.service.js';
 import { UserModel } from './user.model.js';
 import {
   serializePublicCandidate,
@@ -67,6 +68,40 @@ const preferencesUpdateSchema = z.object({
 });
 
 export const usersRouter = Router();
+export const uploadsRouter = Router();
+
+async function assertUnblocked(viewer: Types.ObjectId, target: Types.ObjectId) {
+  const pairId = canonicalPairId(viewer.toString(), target.toString());
+  if (await InteractionModel.exists({ pairId, type: 'block' })) {
+    throw new AppError(403, 'Profile is unavailable', 'FORBIDDEN');
+  }
+}
+
+uploadsRouter.get('/:filename', requireAuth, async (req, res, next) => {
+  try {
+    const filename = String(req.params.filename);
+    if (!/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(filename)) {
+      throw new AppError(404, 'Photo not found', 'NOT_FOUND');
+    }
+    const viewer = req.user!;
+    const owners = await UserModel.find({ 'basic.photoUrl': `/uploads/${filename}` })
+      .select('isActive isDemo onboardingCompleted availabilityStatus').limit(2);
+    const owner = owners[0];
+    if (owners.length !== 1 || !owner?.isActive || owner.isDemo !== viewer.isDemo) {
+      throw new AppError(404, 'Photo not found', 'NOT_FOUND');
+    }
+    if (!owner._id.equals(viewer._id)) {
+      await assertUnblocked(viewer._id, owner._id);
+      if (!owner.onboardingCompleted || owner.availabilityStatus === 'paused') {
+        throw new AppError(403, 'Photo unavailable', 'FORBIDDEN');
+      }
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.sendFile(filename, { root: uploadDir, cacheControl: false });
+  } catch (err) {
+    next(err);
+  }
+});
 
 usersRouter.put('/me/onboarding', requireAuth, async (req, res, next) => {
   try {
@@ -74,6 +109,10 @@ usersRouter.put('/me/onboarding', requireAuth, async (req, res, next) => {
     const user = req.user!;
 
     if (payload.basic) {
+      const photo = payload.basic.photoUrl;
+      if (photo?.startsWith('/uploads/') && photo !== user.basic?.photoUrl) {
+        throw new AppError(403, 'Use your own uploaded photo', 'FORBIDDEN');
+      }
       user.basic = { ...user.basic, ...payload.basic };
     }
     if (payload.accommodation) {
@@ -146,7 +185,9 @@ usersRouter.post('/me/save-profile', requireAuth, async (req, res, next) => {
     if (idx >= 0) {
       user.savedProfiles.splice(idx, 1);
     } else {
-      user.savedProfiles.push(new Types.ObjectId(targetUserId));
+      const target = await assertTargetUserValid(user, targetUserId);
+      await assertUnblocked(user._id, target._id);
+      user.savedProfiles.push(target._id);
     }
     await user.save();
     res.json({ savedProfiles: user.savedProfiles.map((id) => id.toString()) });
@@ -181,6 +222,8 @@ usersRouter.post('/me/recently-viewed', requireAuth, async (req, res, next) => {
       throw new AppError(400, 'Invalid user ID', 'INVALID_ID');
     }
     const user = req.user!;
+    const target = await assertTargetUserValid(user, targetUserId);
+    await assertUnblocked(user._id, target._id);
     user.recentlyViewed = user.recentlyViewed.filter(
       (r) => r.userId.toString() !== targetUserId
     );

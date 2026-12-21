@@ -89,9 +89,14 @@ export async function authenticateWithGoogle(credential: string): Promise<UserDo
   const givenName = (payload.given_name || payload.name?.split(' ')[0] || '').trim();
   const pictureUrl = payload.picture || '';
 
-  let user = await UserModel.findOne({
+  const accounts = await UserModel.find({
     $or: [{ googleSub: payload.sub }, { email: normalizedEmail }],
-  });
+  }).limit(2);
+  let user = accounts[0];
+  const conflict = () => new AppError(409, 'Google account conflict', 'GOOGLE_ACCOUNT_CONFLICT');
+  if (accounts.length > 1 || (user?.googleSub && user.googleSub !== payload.sub)) {
+    throw conflict();
+  }
 
   if (user) {
     if (!user.isActive || user.isDemo) {
@@ -99,9 +104,13 @@ export async function authenticateWithGoogle(credential: string): Promise<UserDo
     }
     let changed = false;
     if (!user.googleSub) {
-      user.googleSub = payload.sub;
-      user.authProvider = user.authProvider === 'local' ? 'both' : 'google';
-      changed = true;
+      const linked = await UserModel.findOneAndUpdate(
+        { _id: user._id, email: normalizedEmail, googleSub: null, isActive: true, isDemo: false },
+        { $set: { googleSub: payload.sub, authProvider: user.authProvider === 'local' ? 'both' : 'google' } },
+        { new: true }
+      );
+      if (!linked) throw conflict();
+      user = linked;
     }
     if (!user.basic?.firstName && givenName) {
       user.basic = {

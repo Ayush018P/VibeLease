@@ -16,7 +16,7 @@ export async function assertTargetUserValid(
   if (!Types.ObjectId.isValid(targetUserId)) {
     throw new AppError(400, 'Invalid target user ID', 'INVALID_ID');
   }
-  if (currentUser._id.toString() === targetUserId) {
+  if (currentUser._id.equals(targetUserId)) {
     throw new AppError(400, 'Cannot interact with your own profile', 'SELF_INTERACTION');
   }
 
@@ -144,6 +144,7 @@ export async function getUserMatchOverview(currentUser: UserDocument) {
   const selfProfile = toCompatibilityProfile(currentUser);
 
   const serializedMatches = matches
+    .filter((m) => !blockedPairIds.has(m.pairId))
     .map((m) => {
       const otherId = m.users[0].equals(userId) ? m.users[1].toString() : m.users[0].toString();
       const other = userMap.get(otherId);
@@ -197,7 +198,7 @@ export async function getAuthorizedMatch(
   if (!isMember) {
     throw new AppError(403, 'You do not have access to this match', 'FORBIDDEN');
   }
-  if (match.status !== 'active') {
+  if (match.status !== 'active' || await InteractionModel.exists({ pairId: match.pairId, type: 'block' })) {
     throw new AppError(403, 'This match is no longer active', 'MATCH_INACTIVE');
   }
   return match;

@@ -1,4 +1,3 @@
-import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
@@ -11,7 +10,7 @@ import { discoveryRouter } from './modules/discovery/discovery.routes.js';
 import { matchesRouter } from './modules/matches/matches.routes.js';
 import { messagesRouter } from './modules/messages/messages.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
-import { usersRouter } from './modules/users/users.routes.js';
+import { uploadsRouter, usersRouter } from './modules/users/users.routes.js';
 import { errorHandler } from './utils/errors.js';
 
 export function createApp() {
@@ -31,7 +30,7 @@ export function createApp() {
   );
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
-  app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
+  app.use('/uploads', uploadsRouter);
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'vibelease-api' });
