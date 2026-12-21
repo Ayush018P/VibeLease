@@ -5,6 +5,8 @@ import request from 'supertest';
 import { OAuth2Client } from 'google-auth-library';
 import { createApp } from '../src/app.js';
 import { env } from '../src/config/env.js';
+import { AgreementModel } from '../src/modules/agreements/agreement.model.js';
+import { NotificationModel } from '../src/modules/notifications/notification.model.js';
 
 let mongod: MongoMemoryServer;
 const app = createApp();
@@ -333,6 +335,14 @@ describe('VibeLease API integration tests', () => {
       .set('x-csrf-token', c.csrf)
       .send({ expectedVersion: 1 });
     expect(unauthAccept.status).toBe(403);
+    const endpoint = `/api/agreements/${matchId}`;
+    const acceptanceCount = () =>
+      NotificationModel.countDocuments({ matchId, type: 'agreement_accepted' });
+    const retry = (member: typeof a, expectedVersion: number) =>
+      member.agent.post(`${endpoint}/accept`).set('x-csrf-token', member.csrf).send({ expectedVersion });
+    expect((await a.agent.get(endpoint)).body.agreement).toEqual(prop.body.agreement);
+    expect((await retry(a, 1)).body.agreement).toEqual(prop.body.agreement);
+    expect(await acceptanceCount()).toBe(0);
 
     // Simultaneous duplicate acceptance by B + acceptance by A on v1
     const [b1, b2, a1] = await Promise.all([
@@ -347,6 +357,15 @@ describe('VibeLease API integration tests', () => {
     const afterSimultaneous = await a.agent.get(`/api/agreements/${matchId}`);
     expect(afterSimultaneous.body.agreement.status).toBe('accepted');
     expect(afterSimultaneous.body.agreement.approvals).toHaveLength(2);
+    const accepted = afterSimultaneous.body.agreement;
+    expect(accepted.approvals).toEqual([
+      expect.objectContaining({ userId: idA, version: 1 }),
+      expect.objectContaining({ userId: idB, version: 1 }),
+    ]);
+    expect(b1.body.agreement).toEqual(accepted);
+    expect(b2.body.agreement).toEqual(accepted);
+    expect((await retry(b, 1)).body.agreement).toEqual(accepted);
+    expect(await acceptanceCount()).toBe(1);
 
     // Counter-propose v2, then race B's acceptance of v2 against A's counter-proposal of v2 -> v3
     const v2 = await a.agent
@@ -380,6 +399,26 @@ describe('VibeLease API integration tests', () => {
       .set('x-csrf-token', b.csrf)
       .send({ expectedVersion: 2 });
     expect(staleAccept.status).toBe(409);
+    expect((await a.agent.get(endpoint)).body.agreement).toEqual(finalState.body.agreement);
+    const countAfterRace = raceAccept.status === 200 ? 2 : 1;
+    expect(await acceptanceCount()).toBe(countAfterRace);
+    if (raceAccept.status === 200) {
+      expect(raceAccept.body.agreement).toMatchObject({ status: 'accepted', version: 2 });
+    }
+
+    // Simulate an interruption between the legacy approval and finalization writes.
+    const pending = await AgreementModel.findOneAndUpdate(
+      { matchId, version: 3 },
+      { $push: { approvals: { userId: idB, version: 3, acceptedAt: new Date() } } },
+      { new: true }
+    ).orFail();
+    const repaired = await Promise.all([retry(a, 3), retry(b, 3)]);
+    for (const response of repaired) {
+      expect(response.status).toBe(200);
+      expect(response.body.agreement).toMatchObject({ version: 3, status: 'accepted' });
+      expect(response.body.agreement.approvals).toEqual(JSON.parse(JSON.stringify(pending.approvals)));
+    }
+    expect(await acceptanceCount()).toBe(countAfterRace + 1);
   });
 
   it('supports multi-city discovery, radius filtering, ideal neighbourhoods, and hides private workplaceLocality', async () => {

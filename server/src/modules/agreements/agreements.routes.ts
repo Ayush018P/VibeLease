@@ -115,19 +115,51 @@ agreementsRouter.post('/:matchId/accept', requireAuth, async (req, res, next) =>
     const { expectedVersion } = acceptAgreementSchema.parse(req.body);
     const userId = req.user!._id;
 
-    // Atomically append approval only if version matches, status is non-draft, and user hasn't approved this version
-    let agreement = await AgreementModel.findOneAndUpdate(
+    const otherId = match.users[0].equals(userId) ? match.users[1] : match.users[0];
+    const approvedIds = {
+      $map: {
+        input: {
+          $filter: {
+            input: '$approvals',
+            as: 'approval',
+            cond: { $eq: ['$$approval.version', expectedVersion] },
+          },
+        },
+        as: 'approval',
+        in: '$$approval.userId',
+      },
+    };
+    const alreadyApproved = { $in: [userId, approvedIds] };
+    const otherApproved = { $in: [otherId, approvedIds] };
+
+    // Skip unchanged retries, but repair pending versions with both approvals.
+    const agreement = await AgreementModel.findOneAndUpdate(
       {
         matchId: match._id,
         version: expectedVersion,
-        status: { $ne: 'draft' },
-        approvals: { $not: { $elemMatch: { userId, version: expectedVersion } } },
+        status: { $in: ['proposed', 'counter_proposed'] },
+        $expr: { $or: [{ $not: [alreadyApproved] }, otherApproved] },
       },
-      {
-        $push: {
-          approvals: { userId, version: expectedVersion, acceptedAt: new Date() },
+      [
+        {
+          $set: {
+            approvals: {
+              $cond: [
+                alreadyApproved,
+                '$approvals',
+                {
+                  $concatArrays: [
+                    '$approvals',
+                    [{ userId, version: expectedVersion, acceptedAt: '$$NOW' }],
+                  ],
+                },
+              ],
+            },
+            // This write guarantees the caller's approval for this version.
+            status: { $cond: [otherApproved, 'accepted', '$status'] },
+          },
         },
-      },
+      ],
       { new: true }
     );
 
@@ -146,52 +178,12 @@ agreementsRouter.post('/:matchId/accept', requireAuth, async (req, res, next) =>
       if (current.status === 'draft') {
         throw new AppError(400, 'Draft agreements must be proposed before acceptance', 'INVALID_STATE');
       }
-      // Duplicate acceptance for the same version by this user: behave idempotently
-      agreement = current;
+      res.json({ agreement: serializeAgreement(current) });
+      return;
     }
 
-    const approvedUserIds = new Set(
-      agreement.approvals
-        .filter((a) => a.version === expectedVersion)
-        .map((a) => a.userId.toString())
-    );
-
-    if (
-      agreement.status !== 'accepted' &&
-      match.users.every((uid) => approvedUserIds.has(uid.toString()))
-    ) {
-      const finalized = await AgreementModel.findOneAndUpdate(
-        {
-          _id: agreement._id,
-          version: expectedVersion,
-          status: { $ne: 'accepted' },
-          $and: match.users.map((uid) => ({
-            approvals: { $elemMatch: { userId: uid, version: expectedVersion } },
-          })),
-        },
-        { $set: { status: 'accepted' } },
-        { new: true }
-      );
-
-      if (finalized) {
-        agreement = finalized;
-      } else {
-        const latest = await AgreementModel.findById(agreement._id);
-        if (latest) {
-          if (latest.version !== expectedVersion) {
-            throw new AppError(
-              409,
-              'A newer version of this agreement exists. Please review it before accepting.',
-              'VERSION_CONFLICT'
-            );
-          }
-          agreement = latest;
-        }
-      }
-    }
-
+    // Only the request that transitioned a pending version can notify.
     if (agreement.status === 'accepted') {
-      const otherId = match.users[0].equals(userId) ? match.users[1] : match.users[0];
       await createNotification({
         userId: otherId,
         type: 'agreement_accepted',
