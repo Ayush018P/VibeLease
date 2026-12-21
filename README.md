@@ -2,8 +2,9 @@
 
 VibeLease is a flatmate discovery and pre-lease alignment web application built for students and working professionals in urban India. People often sign 11-month rental agreements without knowing how prospective flatmates handle quiet hours, guests, shared expenses, or early lease exits. VibeLease helps two people surface practical differences early, compare daily routines, and agree on informal household expectations before moving in.
 
+- **Live Application**: https://vibelease.vercel.app/auth
 - **GitHub Repository**: https://github.com/Ayush018P/VibeLease
-- **Live Demo Mode**: Available directly on the sign-in page via **Explore Isolated Pune Demo** (uses isolated fictional profiles so demo actions never mix with registered accounts).
+- **Demo Mode**: Available directly on the sign-in page via **Explore Isolated Pune Demo** (uses isolated fictional profiles so demo actions never mix with registered accounts).
 
 <p align="center">
   <img src="./assets/home.png" alt="VibeLease landing and sign-in page" width="100%" />
