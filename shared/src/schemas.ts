@@ -34,7 +34,15 @@ export const basicProfileSchema = z.object({
   age: z.coerce.number().int().min(18, 'You must be at least 18 years old').max(75),
   occupation: z.string().trim().min(2, 'Occupation is required').max(80),
   bio: z.string().trim().min(20, 'Write at least 20 characters about yourself').max(400),
-  photoUrl: z.string().trim().max(500).optional().default(''),
+  photoUrl: z
+    .string()
+    .trim()
+    .refine(
+      (val) => (val.startsWith('data:image/') ? val.length <= 2_000_000 : val.length <= 500),
+      'Photo URL is too large'
+    )
+    .optional()
+    .default(''),
   prompts: z.array(profilePromptItemSchema).max(3, 'You can answer up to 3 prompts').optional(),
 });
 
