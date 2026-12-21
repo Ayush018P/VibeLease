@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import { AuthProvider } from './hooks/useAuth';
 import { App } from './App';
-import 'leaflet/dist/leaflet.css';
 import './index.css';
 
 const queryClient = new QueryClient({
