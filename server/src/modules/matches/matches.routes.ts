@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { model, Schema } from 'mongoose';
+import { routinesSchema, type Routines } from '@vibelease/shared';
 import { z } from 'zod';
 import { calculateCompatibility, recommendSharedNeighbourhoods } from '@vibelease/shared';
 import { requireAuth } from '../../middleware/auth.js';
@@ -31,6 +33,47 @@ const reportSchema = z.object({
 });
 
 export const matchesRouter = Router();
+
+// Keep private schedules out of match and profile serializers.
+const RoutineModel = model('MatchRoutine', new Schema<{ _id: string; value: Routines }>({
+  _id: String,
+  value: { type: Schema.Types.Mixed, required: true },
+}));
+
+matchesRouter.get('/:matchId/routines', requireAuth, async (req, res, next) => {
+  try {
+    const me = req.user!._id;
+    const match = await getAuthorizedMatch(String(req.params.matchId), me);
+    const other = match.users[0].equals(me) ? match.users[1] : match.users[0];
+    const ownKey = `${match._id}:${me}`;
+    const peerKey = `${match._id}:${other}`;
+    const records = await RoutineModel.find({ _id: { $in: [ownKey, peerKey] } });
+    const mine = records.find(row => row._id === ownKey)?.value ?? { shared: false };
+    const peer = records.find(row => row._id === peerKey)?.value;
+    res.set('Cache-Control', 'private, no-store').json({
+      mine,
+      theirs: mine.shared && peer?.shared ? peer : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+matchesRouter.put('/:matchId/routines', requireAuth, async (req, res, next) => {
+  try {
+    const me = req.user!._id;
+    const match = await getAuthorizedMatch(String(req.params.matchId), me);
+    const value = routinesSchema.parse(req.body);
+    await RoutineModel.updateOne(
+      { _id: `${match._id}:${me}` },
+      { $set: { value } },
+      { upsert: true }
+    );
+    res.json({ saved: true });
+  } catch (err) {
+    next(err);
+  }
+});
 
 matchesRouter.get('/', requireAuth, async (req, res, next) => {
   try {

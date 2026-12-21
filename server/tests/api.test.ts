@@ -330,6 +330,46 @@ describe('VibeLease API integration tests', () => {
     }
   });
 
+  it('keeps routines per match and requires reciprocal, revocable sharing', async () => {
+    const a = await registerAgent('routine-a@example.com');
+    const b = await registerAgent('routine-b@example.com');
+    const c = await registerAgent('routine-c@example.com');
+    const id = a.res.body.user.id as string;
+    const createMatch = async (other: string) => {
+      const match = await MatchModel.create({
+        pairId: [id, other].sort().join(':'), users: [id, other], initiatedBy: id, status: 'active',
+      });
+      return `/api/matches/${match._id}/routines`;
+    };
+    const url = await createMatch(b.res.body.user.id);
+    const otherUrl = await createMatch(c.res.body.user.id);
+    const put = (actor: typeof a, body: object) =>
+      actor.agent.put(url).set('x-csrf-token', actor.csrf).send(body);
+    const routine = {
+      weekday: { sleep: { start: '23:40', end: '06:20' } },
+      weekend: { guestPolicy: 'ask' },
+      shared: false,
+    };
+    await request(app).get(url).expect(401);
+    await c.agent.get(url).expect(403);
+    await put(c, routine).expect(403);
+    await put(a, { ...routine, userId: b.res.body.user.id }).expect(400);
+    await put(a, { shared: true, weekday: { work: { start: '25:00' } } }).expect(400);
+    await put(a, routine).expect(200);
+    await put(b, { shared: true, weekend: { guestPolicy: 'none' } }).expect(200);
+    expect((await a.agent.get(url).expect(200)).body).toEqual({ mine: routine, theirs: null });
+    expect((await b.agent.get(url).expect(200)).body.theirs).toBeNull();
+    const sharedRoutine = { ...routine, shared: true };
+    await put(a, sharedRoutine).expect(200);
+    expect((await b.agent.get(url).expect(200)).body.theirs).toEqual(sharedRoutine);
+    expect((await a.agent.get(otherUrl).expect(200)).body.mine).toEqual({ shared: false });
+    await put(a, routine).expect(200);
+    expect((await b.agent.get(url).expect(200)).body.theirs).toBeNull();
+    await MatchModel.updateOne({ users: b.res.body.user.id }, { status: 'blocked' });
+    await b.agent.get(url).expect(403);
+    await put(a, sharedRoutine).expect(403);
+  });
+
   it('enforces mutual matching, blocks unauthorized chat, and revokes access on block', async () => {
     const a = await registerAgent('a2@example.com');
     const b = await registerAgent('b2@example.com');

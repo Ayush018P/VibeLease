@@ -25,6 +25,7 @@ import { apiRequest, ApiError } from '../../lib/api';
 import { ProfileAvatar } from '../../components/ProfileAvatar';
 import { CompatibilityBreakdownCard } from '../../components/CompatibilityBreakdownCard';
 import { NeighbourhoodMap } from '../../components/NeighbourhoodMap';
+import { DayTogether } from './DayTogether';
 
 interface RuleResponseItem {
   userId: string;
@@ -86,7 +87,7 @@ export function MatchWorkspacePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState<'review' | 'neighbourhood' | 'agreement' | 'chat'>('review');
+  const [tab, setTab] = useState<'review' | 'day' | 'neighbourhood' | 'agreement' | 'chat'>('review');
   const [agreementError, setAgreementError] = useState('');
   const [fields, setFields] = useState<LivingAgreementFields>(DEFAULT_AGREEMENT_FIELDS);
   const [ruleNotes, setRuleNotes] = useState<Record<string, string>>({});
@@ -373,6 +374,15 @@ export function MatchWorkspacePage() {
         </button>
         <button
           type="button"
+          onClick={() => setTab('day')}
+          className={`pb-3 text-sm font-medium border-b-2 transition-colors ${
+            tab === 'day' ? 'border-forest text-forest' : 'border-transparent text-muted hover:text-charcoal'
+          }`}
+        >
+          A Day Together
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('neighbourhood')}
           className={`inline-flex items-center gap-2 pb-3 text-sm font-medium border-b-2 transition-colors ${
             tab === 'neighbourhood'
@@ -408,6 +418,21 @@ export function MatchWorkspacePage() {
           Messages
         </button>
       </div>
+
+      {tab === 'day' && user && (
+        <DayTogether
+          key={`${user.id}:${matchId}`}
+          matchId={matchId}
+          userId={user.id}
+          name={review.otherUser.basic.firstName}
+          notes={fields.additionalNotes ?? ''}
+          canDraft={Boolean(agreementRes) && !saveAgreementMutation.isPending}
+          onDraft={(additionalNotes) => {
+            setFields(current => ({ ...current, additionalNotes }));
+            setTab('agreement');
+          }}
+        />
+      )}
 
       {tab === 'review' && (
         <div className="grid lg:grid-cols-12 gap-6">
