@@ -1,108 +1,91 @@
-# VibeLease
+VibeLease
+Find a flatmate, compare daily routines and agree on household expectations before moving in.
 
-A flatmate discovery and compatibility platform for students and working professionals in urban India (starting with Pune) who want to align on daily habits, financial expectations, and household boundaries before signing an 11-month rental agreement.
-
-## Problem Statement
-
-People frequently sign 11-month Leave & License agreements in cities like Pune without knowing how prospective flatmates handle cleanliness, overnight guests, electricity bill disputes, late-night noise, or early lease departures. VibeLease structures that pre-lease alignment through explainable compatibility scoring, private household scenario assessments, mutual living agreements, and a shared rental exposure calculator.
-
-## Key Features
-
-- **4-Step Onboarding & Profile Editing**: Basic profile (18+ age check, photo upload), Pune accommodation preferences, bidirectional lifestyle preferences (`self` habit vs `accepted` in a flatmate + `Flexible` / `Important` / `Non-negotiable` markers), and 10 private household scenarios.
-- **Deterministic Compatibility Engine**: Pure TypeScript scoring across 5 transparent heuristics (Lifestyle 35%, Scenarios 30%, Budget 15%, Location 10%, Move-in & Tenure 10%) with hard constraint filtering and separate completeness tracking.
-- **Discovery & Mutual Matching**: Server-side filtered and paginated Pune discovery (with mobile swipe gestures and desktop breakdown cards). One-sided interest never creates a match; canonical `pairId` unique indexes prevent duplicate matches.
-- **Compatibility Review & Living Agreement**: Post-match workspace for independent rule check-ins and versioned living agreements (`Draft` → `Proposed` → `Counter-proposed` → `Accepted`) with optimistic concurrency control and print/PDF export.
-- **Authenticated Messaging**: Private real-time chat via Socket.IO and MongoDB persistence, restricted to active matches (revoked immediately on unmatch or block).
-- **Financial Exposure Calculator**: Calculates uncovered rent and per-flatmate additional burden when an occupant exits mid-lease, capped at remaining agreement duration.
-- **Isolated Pune Demo Environment**: Recruiter-ready sandbox (`isDemo: true`) across Baner, Balewadi, Bavdhan, Wakad, Hinjawadi, Kharadi, Viman Nagar, and Kothrud that never mixes with real user accounts.
-
-## Technology Stack
-
-- **Frontend**: React 18, TypeScript (strict), Vite, Tailwind CSS, React Router, TanStack Query, React Hook Form, Zod, Lucide React
-- **Backend**: Node.js, Express.js, TypeScript, MongoDB, Mongoose, Zod, bcrypt, HTTP-only JWT cookies, CSRF double-submit protection, Socket.IO, Multer
-- **Testing**: Vitest, Supertest, MongoDB Memory Server, React Testing Library
-
-## Architecture
-
-Modular monolith organized as an npm workspace:
-
-- `shared/`: Pure TypeScript domain constants, Zod validation schemas, deterministic compatibility engine (`calculateCompatibility`), and financial exposure calculator (`calculateFinancialExposure`).
-- `server/`: Express REST API + Socket.IO server (`auth`, `users`, `discovery`, `matches`, `agreements`, `messages`, `demo`).
-- `client/`: React SPA consuming `@vibelease/shared` directly for shared types, validation, and live calculator math.
-
-## Compatibility Algorithm
-
-1. **Hard Constraints**: Excludes incompatible accommodation intents (e.g., two users both looking for an existing room), completely non-overlapping budgets, and any bidirectional violation of a `non_negotiable` lifestyle preference.
-2. **Weighted Scoring**: Evaluates lifestyle acceptance in both directions (`A -> B` and `B -> A`), scenario stance alignment, budget overlap ratio, shared Pune localities, and move-in/tenure proximity.
-3. **Completeness**: Tracked separately (`0–100%`). Missing answers receive `0` and are never rewarded. Scores are transparent product heuristics and never claim to predict trustworthiness or psychological suitability.
-
-## Database Design
-
-- `users`: Unique normalized `email`, `isDemo`, `onboardingCompleted`, `profileVersion`, embedded `basic`, `accommodation`, `lifestyle`, and `scenarios` documents, with compound discovery index.
-- `interactions`: Unique `{ fromUserId, toUserId }` for `connect`, `pass`, and `block`.
-- `matches`: Unique canonical `pairId` (`minId:maxId`), `users`, `status`, `ruleResponses`, `unreadBy`.
-- `messages`: Indexed by `{ matchId, createdAt: -1 }` for cursor pagination.
-- `agreements`: Unique `matchId`, monotonic `version`, `status`, `fields`, and version-scoped `approvals`.
-- `reports`: Abuse/misrepresentation reports.
-
-## Setup & Installation
-
-1. Ensure Node.js 20+ and MongoDB 7+ are installed locally.
-2. Copy environment defaults:
-   ```bash
-   cp .env.example .env
-   ```
-3. Install dependencies from the repository root:
-   ```bash
-   npm install
-   ```
-4. Build the shared workspace package:
-   ```bash
-   npm run build --workspace=shared
-   ```
-
-## Environment Variables
-
-See `.env.example`:
-
-- `PORT` (default `4000`)
-- `NODE_ENV` (`development` | `test` | `production`)
-- `MONGODB_URI` (default `mongodb://127.0.0.1:27017/vibelease`)
-- `JWT_SECRET` (32+ char secret in production)
-- `CLIENT_ORIGIN` (default `http://localhost:5173`)
-- `COOKIE_SECURE` (`false` for local HTTP, `true` behind HTTPS)
-
-## Run Commands
-
-```bash
-# Run both server (port 4000) and client (port 5173)
+Two people can agree on rent and still disagree about a 10 pm work call. VibeLease helps them find that overlap, discuss a compromise and add it to an informal household agreement.
+Run locally
+Use Node.js 22.12+ with npm and a running local MongoDB instance. Run these commands in PowerShell from a directory where you want the checkout.
+git clone https://github.com/Ayush018P/VibeLease.git
+Set-Location VibeLease
+Copy-Item .env.example .env
+npm install
+npm run build --workspace=shared
 npm run dev
-
-# Type-check all workspaces
-npm run typecheck
-
-# Lint all workspaces
-npm run lint
-
-# Production build
-npm run build
+Open the sign-in page and select Explore Isolated Pune Demo. The demo uses a separate pool of profiles. You can also register with email and password. Google sign-in is optional.
+Setting	Local configuration
+Frontend	Vite runs on port 5173 and proxies API, upload and Socket.IO requests to port 4000.
+Database	Set MONGODB_URI in the root .env. The default is mongodb://127.0.0.1:27017/vibelease.
+Google sign-in	Set GOOGLE_CLIENT_ID in the root .env and the same web client ID as VITE_GOOGLE_CLIENT_ID in client/.env.local. Register the frontend origin and restart the dev servers.
+Sessions	For production, set a dedicated, randomly generated JWT_SECRET, configure CLIENT_ORIGIN and enable COOKIE_SECURE over HTTPS. Keep secrets out of client variables and Git.
+Try the matching workflow
+1. Discover people by city, budget, move-in date and preferred localities. Save profiles and compare them side by side. Map distances are straight-line estimates between locality points.
+2. Connect from two separate browser sessions using compatible accounts in the same city. Each person must express interest before a match opens.
+3. Compare routines in the match workspace. Set one person's quiet hours to 22:00–07:00 and the other's work hours to 21:30–23:00. After both opt in, look for the 60-minute overlap. Switch between weekdays and weekends, then revoke sharing and check the other session.
+4. Negotiate a household rule. Add a suggestion to the draft, edit it and send a proposal. A counter-proposal replaces earlier approvals. Both people must approve the same version.
+5. Check costs in the calculator. Change the deposit, occupancy or early departure date to see how the individual contribution changes.
+The locality catalogue covers Pune, Bengaluru, Hyderabad, Noida, Mumbai, Gurugram, Chennai, Delhi, Ahmedabad and Surat. The Pune demo is a starting point for exploration.
+Architecture
+```mermaid
+flowchart TD
+    UI["React and TypeScript"] -->|HTTP| API["Express API"]
+    UI <-->|Live messages| WS["Socket.IO"]
+    API --> DB[("MongoDB")]
+    WS --> DB
+    UI --> MAP["Leaflet map loaded on demand"]
+    UI --> SH["Shared schemas and calculations"]
+    API --> SH
 ```
+Workspace	Responsibilities
+client	React Router, TanStack Query, onboarding, discovery, messaging, routine timelines and agreement drafts
+server	Express routes, authenticated sessions, match permissions, Socket.IO and Mongoose persistence
+shared	Zod schemas, city catalogue, geographic calculations, compatibility scoring, interval comparisons and financial calculations
+How discovery ranks profiles
+The [discovery route](server/src/modules/discovery/discovery.routes.ts) limits the fields fetched from MongoDB and reads candidates in batches of 100. It applies eligibility rules and evaluates preferences in both directions. The [compatibility engine](shared/src/compatibility.ts) uses lifestyle, private scenario responses, budget, location and move-in preferences. A score helps users identify discussion topics. It cannot establish trustworthiness.
 
-## Testing Commands
-
-```bash
-# Run all unit, integration, and frontend tests
+Score buckets preserve deterministic ordering by profile ID within ties. Discovery counts eligible profiles and neighbourhoods across the full scan. Deep pages can require another scan, so request time still grows with the candidate pool.
+How a match stores shared decisions
+```mermaid
+erDiagram
+    USER ||--o{ INTERACTION : initiates
+    USER }|--o{ MATCH : participates
+    MATCH ||--o{ MESSAGE : contains
+    MATCH ||--o| AGREEMENT : negotiates
+    MATCH ||--o{ MATCH_ROUTINE : scopes
+    USER ||--o{ MATCH_ROUTINE : owns
+```
+This diagram shows the main logical relationships. A match has two participants. Each can save an optional routine for that match. The [routine comparison](shared/src/routines.ts) splits overnight intervals at midnight and checks work or guest visits against the other person's sleep and quiet hours. Missing intervals stay unknown.
+Engineering work with CodeZero
+CodeZero assisted with source investigation, implementation and regression tests. The developer ran verification locally in PowerShell when the extension could not start builds or tests.
+Change	Decision and evidence
+Agreement acceptance	Combine approval and finalization in one MongoDB update. Exercise duplicate retries, stale versions and concurrent counter-proposals. Notification delivery remains a separate write.
+Discovery ranking	Remove the 200-candidate cutoff and compare the first page against an exhaustive ranking. Verify locality counts and later pages.
+Authentication and privacy	Check Google identity conflicts, production JWT configuration, photo access, blocked users and workplace disclosure.
+A Day Together	Compare overnight intervals and require reciprocal, revocable sharing per match.
+Frontend loading	Split routes and defer Leaflet. The largest emitted JS chunk fell from 738.16 to 400.64 kB, or 216.45 to 127.38 kB gzipped. Browser load time was not measured.
+Discovery benchmark
+The isolated fixture places a strong match beyond the old cutoff in the larger datasets. Each run uses three warm-ups and ten measured requests. Times below are local measurements in milliseconds. With ten samples, P95 is sensitive to individual slow requests.
+Eligible profiles	Reported total before → after	Median before → after	P95 before → after	First page matched reference before → after
+100	100 → 100	255.29 → 74.87	396.38 → 103.84	Yes → Yes
+500	200 → 500	303.70 → 186.00	449.91 → 228.87	No → Yes
+1,000	200 → 1,000	296.21 → 348.77	311.28 → 369.52	No → Yes
+At 1,000 profiles the corrected route scored five times as many candidates. Median latency rose by 52.56 ms. The earlier result omitted the highest-ranked profile.
+Verification
+Run from the repository root after building the shared workspace.
 npm test
-```
+npm run typecheck
+npm run lint
+npm run build
+The recorded standard run passed 40 tests across shared logic (23), server integration (15) and client components (2). The three opt-in discovery benchmarks passed in a separate run during the discovery change. The integration suite uses MongoDB Memory Server and may download a MongoDB binary on first use.
 
-## Known Limitations
-
-- Uploaded profile photos are stored on local disk (`uploads/`) rather than object storage (S3/R2).
-- Demo environment profiles use clean typographic avatars by default when offline.
-- Production deployments behind a reverse proxy should set `COOKIE_SECURE=true` and `trust proxy`.
-
-## Code0 Review & AI-Assisted Development Experience
-
-- **AI-Assisted Development**: Used to scaffold the npm workspace, shared compatibility/financial modules, Express/Mongoose endpoints, and React UI flows, followed by local type-checking, linting, integration tests, and browser verification.
-- **Independent Code0 Review**: _Pending independent Code0 review. Suggested focus areas: CSRF and Socket.IO cookie auth boundaries, optimistic concurrency on `agreements`, and `pairId` race-condition handling in `matches.service.ts`._
-
+To repeat the benchmark against the current implementation, use PowerShell.
+Push-Location server
+try {
+    $env:DISCOVERY_BENCH = "1"
+    node ../node_modules/vitest/vitest.mjs run tests/api.test.ts -t "discovery benchmark" --reporter=verbose
+} finally {
+    Remove-Item Env:DISCOVERY_BENCH -ErrorAction SilentlyContinue
+    Pop-Location
+}
+Operational limits
+- Uploaded photos use local disk. A deployment needs persistent storage for those files.
+- Maps require network access. Locality distances do not account for roads or traffic.
+- The household agreement records shared expectations. The calculator uses the amounts entered by participants.
