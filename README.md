@@ -4,6 +4,10 @@ Find a flatmate, compare daily routines and agree on household expectations befo
 
 Two people can agree on rent and still disagree about a 10 pm work call. VibeLease helps them find that overlap, discuss a compromise and add it to an informal household agreement.
 
+<p align="center">
+  <img src="./assets/home.png" alt="VibeLease Homepage" width="100%">
+</p>
+
 ## Run locally
 
 Use Node.js 22.12+ with npm and a running local MongoDB instance. Run these commands in PowerShell from a directory where you want the checkout.
