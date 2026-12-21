@@ -129,6 +129,59 @@ try {
 }
 ```
 
+## Screenshots
+
+### Authentication & Onboarding
+
+<table>
+  <tr>
+    <td align="center"><img src="./assets/desktop-01-landing-login.png" alt="Landing & Login" width="100%" /><br /><sub>Landing &amp; Sign In</sub></td>
+    <td align="center"><img src="./assets/desktop-02-auth-register.png" alt="Create Account" width="100%" /><br /><sub>Account Registration</sub></td>
+    <td align="center"><img src="./assets/google-auth-login.png" alt="Google Sign-In" width="100%" /><br /><sub>Google Sign-In</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./assets/desktop-03-onboarding-step1.png" alt="Onboarding Step 1" width="100%" /><br /><sub>Step 1: Basic Profile</sub></td>
+    <td align="center"><img src="./assets/desktop-03-onboarding-step2.png" alt="Onboarding Step 2" width="100%" /><br /><sub>Step 2: City &amp; Housing</sub></td>
+    <td align="center"><img src="./assets/desktop-03-onboarding-step3.png" alt="Onboarding Step 3" width="100%" /><br /><sub>Step 3: Lifestyle &amp; Boundaries</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./assets/desktop-03-onboarding-step4.png" alt="Onboarding Step 4" width="100%" /><br /><sub>Step 4: Household Scenarios</sub></td>
+    <td align="center"><img src="./assets/desktop-11-profile-settings.png" alt="Profile Settings" width="100%" /><br /><sub>Profile &amp; Discovery Controls</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+### Discovery, Maps & Matching
+
+<table>
+  <tr>
+    <td align="center"><img src="./assets/desktop-04-discovery.png" alt="Discovery" width="100%" /><br /><sub>Flatmate Discovery</sub></td>
+    <td align="center"><img src="./assets/desktop-05-discovery-filters-details.png" alt="Discovery Filters" width="100%" /><br /><sub>Locality &amp; Lifestyle Filters</sub></td>
+    <td align="center"><img src="./assets/multicity-desktop-split-map.png" alt="Split Map View" width="100%" /><br /><sub>Interactive Leaflet &amp; OpenStreetMap</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./assets/desktop-06-matches.png" alt="Matches" width="100%" /><br /><sub>Matches &amp; Connections</sub></td>
+    <td align="center"><img src="./assets/desktop-07-compatibility-review.png" alt="Compatibility Review" width="100%" /><br /><sub>Compatibility Review</sub></td>
+    <td align="center"><img src="./assets/desktop-08-messaging.png" alt="Messaging" width="100%" /><br /><sub>Private Messaging</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./assets/desktop-09-household-agreements.png" alt="Living Agreement" width="100%" /><br /><sub>Shared Living Agreement</sub></td>
+    <td align="center"><img src="./assets/desktop-10-financial-calculator.png" alt="Financial Calculator" width="100%" /><br /><sub>Rental Exposure Calculator</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+### Mobile Views
+
+<table>
+  <tr>
+    <td align="center"><img src="./assets/mobile-01-landing-login.png" alt="Mobile Landing" width="220" /><br /><sub>Mobile Landing</sub></td>
+    <td align="center"><img src="./assets/mobile-02-auth-register.png" alt="Mobile Register" width="220" /><br /><sub>Mobile Register</sub></td>
+    <td align="center"><img src="./assets/mobile-03-onboarding-step1.png" alt="Mobile Onboarding" width="220" /><br /><sub>Mobile Onboarding</sub></td>
+    <td align="center"><img src="./assets/multicity-mobile-map.png" alt="Mobile Map" width="220" /><br /><sub>Mobile Map View</sub></td>
+  </tr>
+</table>
+
 ## Operational limits
 
 - Uploaded photos use local disk. A deployment needs persistent storage for those files.
