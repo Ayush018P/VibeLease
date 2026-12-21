@@ -3,6 +3,10 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { OAuth2Client } from 'google-auth-library';
+import * as shared from '@vibelease/shared';
+import { UserModel } from '../src/modules/users/user.model.js';
+import { InteractionModel } from '../src/modules/matches/interaction.model.js';
+import { MatchModel } from '../src/modules/matches/match.model.js';
 import { createApp } from '../src/app.js';
 import { env } from '../src/config/env.js';
 import { AgreementModel } from '../src/modules/agreements/agreement.model.js';
@@ -69,7 +73,10 @@ async function registerAgent(email: string, password = 'Password123!') {
 
 beforeAll(async () => {
   mongod = await MongoMemoryServer.create();
-  await mongoose.connect(mongod.getUri());
+  const uri = mongod.getUri();
+  if (!uri.startsWith('mongodb://127.0.0.1:')) throw new Error('Expected isolated MongoMemoryServer');
+  await mongoose.connect(uri);
+  await Promise.all([UserModel.init(), InteractionModel.init(), MatchModel.init()]);
 });
 
 afterAll(async () => {
@@ -82,6 +89,165 @@ beforeEach(async () => {
   for (const key of Object.keys(collections)) {
     await collections[key]!.deleteMany({});
   }
+});
+
+async function discoveryFixture(size: number) {
+  const viewer = await registerAgent('viewer@example.com');
+  const self = shared.onboardingUpdateSchema.parse(makeOnboardingPayload('looking_for_flatmate', 'Viewer'));
+  await viewer.agent.put('/api/users/me/onboarding').set('x-csrf-token', viewer.csrf)
+    .send(self).expect(200);
+  const rows = Array.from({ length: size }, (_, i) => {
+    const profile = makeOnboardingPayload('looking_for_room', 'Candidate');
+    if (i !== size - 1) profile.lifestyle.sleepSchedule.self = 'night_owl';
+    return {
+      ...profile,
+      _id: new mongoose.Types.ObjectId((i + 1).toString(16).padStart(24, '0')),
+      email: `candidate${i}@example.com`, isActive: true, isDemo: false,
+      accommodation: { ...profile.accommodation, occupancy: i % 5 + 1, workplaceLocality: 'Wakad' },
+    };
+  });
+  await UserModel.collection.insertMany(rows);
+  const ranked = rows.map(row => ({
+    id: row._id.toString(),
+    score: shared.calculateCompatibility(self, shared.onboardingUpdateSchema.parse(row)).overallScore,
+  })).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  expect(ranked[0]!.score).toBeGreaterThan(ranked[1]!.score);
+  const get = (params = '') => viewer.agent.get('/api/discovery?' + params);
+  return { get, rows, ranked, viewerId: new mongoose.Types.ObjectId(viewer.res.body.user.id) };
+}
+
+function pageIds(body: { items: { profile: { id: string } }[] }) {
+  return body.items.map(item => item.profile.id);
+}
+
+it.runIf(process.env.DISCOVERY_BENCH === '1').each([100, 500, 1000])(
+  'discovery benchmark %i', async size => {
+    const { get, ranked } = await discoveryFixture(size);
+    const times: number[] = [];
+    for (let i = -3; i < 10; i++) {
+      const start = performance.now();
+      await get().expect(200);
+      if (i >= 0) times.push(performance.now() - start);
+    }
+    times.sort((a, b) => a - b);
+    const db = mongoose.connection.db!;
+    const spy = vi.spyOn(shared, 'calculateCompatibility');
+    const since = new Date();
+    await db.command({ profile: 2 });
+    let first;
+    let calls;
+    try {
+      first = (await get().expect(200)).body;
+      calls = spy.mock.calls.length;
+    } finally {
+      spy.mockRestore();
+      await db.command({ profile: 0 });
+    }
+    const ops = await db.collection('system.profile').find({
+      ts: { $gte: since }, op: { $in: ['query', 'getmore'] },
+    }).toArray();
+    const stats = ['query', 'getmore'].map(op => {
+      const group = ops.filter(entry => entry.op === op);
+      return { op, count: group.length,
+        ms: group.reduce((n, entry) => n + entry.millis, 0),
+        examined: group.reduce((n, entry) => n + entry.docsExamined, 0),
+        candidates: group.filter(entry => entry.ns.endsWith('.users') &&
+          (op === 'getmore' || entry.command.filter?._id?.$nin))
+          .reduce((n, entry) => n + entry.nreturned, 0),
+      };
+    });
+    const second = (await get('page=2').expect(200)).body;
+    const ids = [...pageIds(first), ...pageIds(second)];
+    const expected = ranked.slice(0, 20).map(r => r.id);
+    console.log(JSON.stringify({ size, median: (times[4]! + times[5]!) / 2, p95: times[9],
+      stats, calls, total: first.pagination.total, counts: first.neighbourhoodCounts,
+      ordered: JSON.stringify(ids) === JSON.stringify(expected) }));
+    expect.soft(first.pagination.total).toBe(size);
+    expect.soft(first.neighbourhoodCounts).toEqual({ Baner: size, Balewadi: size });
+    expect(ids).toEqual(expected);
+  }, 60000
+);
+
+it('ranks every eligible profile with stable ties and deep page boundaries', async () => {
+  const { get, ranked } = await discoveryFixture(213);
+  for (const page of [1, 2, 1, 21, 22, 23]) {
+    const { body } = await get('page=' + page).expect(200);
+    expect(body.pagination).toEqual({ page, limit: 10, total: 213, totalPages: 22 });
+    expect(pageIds(body)).toEqual(ranked.slice(10 * (page - 1), 10 * page).map(r => r.id));
+    expect(body.neighbourhoodCounts).toEqual({ Baner: 213, Balewadi: 213 });
+    for (const { profile } of body.items) {
+      expect(profile.accommodation).not.toHaveProperty('workplaceLocality');
+      for (const key of ['email', 'passwordHash', 'scenarios', 'locationPoint']) {
+        expect(profile).not.toHaveProperty(key);
+      }
+    }
+  }
+});
+
+it('rejects invalid filters and repeated scalars', async () => {
+  const { get, viewerId } = await discoveryFixture(2);
+  for (const query of [
+    'page=0', 'page=1.2', 'page=9007199254740991', 'limit=21', 'limit=0', 'limit=NaN',
+    'page=1&page=2', 'city=Pune&city=Pune', 'radiusKm=1&radiusKm=2', 'radiusKm=0',
+    'radiusKm=-1', 'radiusKm=Infinity', 'radiusKm=', 'centerLat=1', 'centerLng=2',
+    'centerLat=91&centerLng=0', 'centerLat=0&centerLng=-181', 'city=unknown',
+    'locality=unknown', 'occupancy=1.5', 'budgetMax=NaN', 'moveInBefore=invalid',
+  ]) {
+    expect((await get(query)).status, query).toBe(400);
+  }
+  await UserModel.updateOne({ _id: viewerId }, { $unset: { accommodation: 1 } });
+  await get('radiusKm=5').expect(400);
+});
+
+it('distinguishes exact and minimum occupancy and resolves locality aliases', async () => {
+  const { get, rows } = await discoveryFixture(5);
+  await UserModel.updateOne({ _id: rows[0]!._id }, {
+    'accommodation.preferredLocalities': ['Unknown', 'Hinjewadi'],
+  });
+  const alias = (await get('locality=Hinjawadi').expect(200)).body;
+  expect(pageIds(alias)).toEqual([rows[0]!._id.toString()]);
+  expect(alias.items[0].profile.publicLocalityCenter.name).toBe('Hinjawadi');
+  expect((await get('occupancy=4')).body.pagination.total).toBe(1);
+  expect((await get('occupancyMin=4')).body.pagination.total).toBe(2);
+});
+
+it('checks raw distance before rounding and falls back to the selected city center', async () => {
+  const { get, rows } = await discoveryFixture(3);
+  await UserModel.updateOne({ _id: rows[0]!._id }, { 'accommodation.preferredLocalities': [] });
+  await UserModel.updateOne({ _id: rows[1]!._id }, {
+    'accommodation.city': 'Bengaluru', 'accommodation.preferredLocalities': ['Koramangala'],
+    locationPoint: { type: 'Point', coordinates: [73.7868, 18.559] },
+  });
+  expect((await get()).body.pagination.total).toBe(2);
+  const center = 'centerLat=18.5591&centerLng=73.7868';
+  expect((await get(center + '&radiusKm=0.01')).body.pagination.total).toBe(0);
+  const near = (await get(center + '&radiusKm=0.012')).body;
+  expect(pageIds(near)).toEqual([rows[2]!._id.toString()]);
+  expect(near.items[0].approximateDistanceKm).toBe(0);
+  expect((await get('city=Bangalore&radiusKm=0.1')).body.pagination.total).toBe(0);
+  expect((await get('city=Bangalore&radiusKm=20')).body.pagination.total).toBe(1);
+});
+
+it('preserves exclusions, mutual constraints and flexible or missing intent', async () => {
+  const { get, rows, viewerId } = await discoveryFixture(13);
+  const ids = rows.map(row => row._id);
+  await InteractionModel.create([
+    { fromUserId: viewerId, toUserId: ids[0], type: 'pass', pairId: 'pass' },
+    { fromUserId: viewerId, toUserId: ids[1], type: 'block', pairId: 'out' },
+    { fromUserId: ids[2], toUserId: viewerId, type: 'block', pairId: 'in' },
+    { fromUserId: ids[12], toUserId: viewerId, type: 'connect', pairId: 'pending' },
+  ]);
+  await MatchModel.create({ users: [viewerId, ids[3]], pairId: 'existing', initiatedBy: viewerId });
+  const changes = [
+    { availabilityStatus: 'paused' }, { isDemo: true }, { isActive: false },
+    { onboardingCompleted: false }, { 'lifestyle.smoking.self': 'outside_only' },
+    { 'lifestyle.smoking.accepted': ['outside_only'] },
+    { 'accommodation.intent': 'looking_for_flatmate' },
+    { 'accommodation.intent': 'search_together' },
+  ];
+  await Promise.all(changes.map((change, i) => UserModel.updateOne({ _id: ids[i + 4] }, change)));
+  await UserModel.updateOne({ _id: ids[12] }, { $unset: { 'accommodation.intent': 1 } });
+  expect(pageIds((await get().expect(200)).body).sort()).toEqual(ids.slice(11).map(String));
 });
 
 describe('VibeLease API integration tests', () => {

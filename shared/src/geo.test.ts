@@ -4,6 +4,7 @@ import {
   calculateCompatibility,
   getPrimaryGeoCoordinates,
   haversineKm,
+  haversineKmExact,
   recommendSharedNeighbourhoods,
   resolveCity,
   searchCities,
@@ -11,6 +12,14 @@ import {
 } from './index.js';
 
 describe('Multi-city locations, Fuse search, and geo calculations', () => {
+  it('retains sub-display distances and handles antipodes', () => {
+    const origin = { lat: 0, lng: 0 };
+    const near = { lat: 0.0001, lng: 0 };
+    expect(haversineKmExact(origin, near)).toBeCloseTo(0.0111195, 6);
+    expect(haversineKm(origin, near)).toBe(0);
+    expect(haversineKmExact(origin, { lat: 0, lng: 180 })).toBeCloseTo(Math.PI * 6371);
+  });
+
   it('resolves city aliases and fuzzy city queries', () => {
     expect(resolveCity('Bangalore')?.name).toBe('Bengaluru');
     expect(resolveCity('Gurgaon')?.name).toBe('Gurugram');

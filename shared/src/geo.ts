@@ -23,14 +23,18 @@ function toRad(deg: number): number {
  * Rounded to 1 decimal place. Not a road/driving distance.
  */
 export function haversineKm(a: LatLng, b: LatLng): number {
+  return Math.round(haversineKmExact(a, b) * 10) / 10;
+}
+
+export function haversineKmExact(a: LatLng, b: LatLng): number {
   const dLat = toRad(b.lat - a.lat);
   const dLng = toRad(b.lng - a.lng);
   const sinLat = Math.sin(dLat / 2);
   const sinLng = Math.sin(dLng / 2);
   const h =
     sinLat * sinLat + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
-  const c = 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-  return Math.round(EARTH_RADIUS_KM * c * 10) / 10;
+  const clamped = Math.min(1, Math.max(0, h));
+  return 2 * EARTH_RADIUS_KM * Math.atan2(Math.sqrt(clamped), Math.sqrt(1 - clamped));
 }
 
 const cityFuse = new Fuse([...CITIES], {

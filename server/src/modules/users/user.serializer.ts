@@ -34,12 +34,22 @@ export function serializeSelf(user: UserDocument) {
   };
 }
 
+type Candidate = Pick<UserDocument, '_id' | 'isDemo' | 'basic' | 'accommodation' | 'lifestyle'>;
+type ScoringInput = Pick<UserDocument, '_id' | 'accommodation' | 'lifestyle' | 'scenarios'>;
+
+export function publicLocality(acc: Candidate['accommodation']) {
+  for (const name of acc?.preferredLocalities ?? []) {
+    const locality = resolveLocality(acc?.city, name);
+    if (locality) return locality;
+  }
+}
+
 /**
  * Strips email, passwordHash, private scenario answers, and private workplaceLocality
  * before sending another user's profile to the frontend.
  * Only exposes public neighbourhood center coordinates for map aggregation.
  */
-export function serializePublicCandidate(user: UserDocument) {
+export function serializePublicCandidate(user: Candidate) {
   const lifestyleSummary: Record<string, string> = {};
   if (user.lifestyle) {
     for (const [key, val] of Object.entries(user.lifestyle)) {
@@ -50,8 +60,7 @@ export function serializePublicCandidate(user: UserDocument) {
   }
 
   const acc = user.accommodation;
-  const primaryLocName = acc?.preferredLocalities?.[0];
-  const resolvedLoc = acc?.city && primaryLocName ? resolveLocality(acc.city, primaryLocName) : undefined;
+  const resolvedLoc = publicLocality(acc);
 
   return {
     id: user._id.toString(),
@@ -84,7 +93,7 @@ export function serializePublicCandidate(user: UserDocument) {
   };
 }
 
-export function toCompatibilityProfile(user: UserDocument) {
+export function toCompatibilityProfile(user: ScoringInput) {
   return {
     id: user._id.toString(),
     accommodation: user.accommodation,

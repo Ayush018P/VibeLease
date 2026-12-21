@@ -1,67 +1,84 @@
+import { z } from 'zod';
 import { Router } from 'express';
 import {
   calculateCompatibility,
-  haversineKm,
+  ACCOMMODATION_INTENTS,
+  LIFESTYLE_DIMENSIONS,
+  haversineKmExact,
   resolveCity,
   resolveLocality,
-  type LatLng,
 } from '@vibelease/shared';
 import { requireAuth } from '../../middleware/auth.js';
 import { InteractionModel } from '../matches/interaction.model.js';
 import { MatchModel } from '../matches/match.model.js';
-import { UserModel } from '../users/user.model.js';
-import { serializePublicCandidate, toCompatibilityProfile } from '../users/user.serializer.js';
+import { UserModel, type UserDocument } from '../users/user.model.js';
+import { publicLocality, serializePublicCandidate, toCompatibilityProfile } from '../users/user.serializer.js';
 
 export const discoveryRouter = Router();
+
+const scalar = z.string().trim().min(1);
+const decimal = scalar.regex(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i).transform(Number);
+const positiveInt = scalar.regex(/^\d+$/).transform(Number).pipe(z.number().int().positive().safe());
+const filters = z.object({
+  page: positiveInt.default('1'),
+  limit: positiveInt.pipe(z.number().max(20)).default('10'),
+  city: scalar.optional(),
+  locality: scalar.optional(),
+  centerLat: decimal.pipe(z.number().min(-90).max(90)).optional(),
+  centerLng: decimal.pipe(z.number().min(-180).max(180)).optional(),
+  radiusKm: decimal.pipe(z.number().finite().positive()).optional(),
+  occupancy: positiveInt.optional(),
+  occupancyMin: positiveInt.optional(),
+  budgetMax: decimal.pipe(z.number().finite().nonnegative()).optional(),
+  moveInBefore: z.string().date().optional(),
+  intent: z.enum(ACCOMMODATION_INTENTS).optional(),
+  smoking: z.enum(LIFESTYLE_DIMENSIONS.smoking).optional(),
+  dietary: z.enum(LIFESTYLE_DIMENSIONS.dietary).optional(),
+  alcohol: z.enum(LIFESTYLE_DIMENSIONS.alcohol).optional(),
+  pets: z.enum(LIFESTYLE_DIMENSIONS.pets).optional(),
+  workArrangement: z.enum(LIFESTYLE_DIMENSIONS.workArrangement).optional(),
+  sleepSchedule: z.enum(LIFESTYLE_DIMENSIONS.sleepSchedule).optional(),
+  cleanliness: z.enum(LIFESTYLE_DIMENSIONS.cleanliness).optional(),
+  guestFrequency: z.enum(LIFESTYLE_DIMENSIONS.guestFrequency).optional(),
+}).refine(q => Number.isSafeInteger(q.page * q.limit), 'Page offset is too large')
+  .refine(q => (q.centerLat === undefined) === (q.centerLng === undefined), 'Supply both coordinates')
+  .refine(q => !q.occupancy || !q.occupancyMin, 'Choose exact or minimum occupancy');
+
+type Candidate = Pick<UserDocument, '_id' | 'isDemo' | 'basic' | 'accommodation' | 'lifestyle' | 'scenarios'>;
+const projection = 'isDemo basic lifestyle scenarios ' +
+  'accommodation.intent accommodation.city accommodation.preferredLocalities ' +
+  'accommodation.budgetMin accommodation.budgetMax accommodation.maxDeposit ' +
+  'accommodation.maintenance accommodation.propertyType accommodation.availableRooms ' +
+  'accommodation.occupancy accommodation.amenities accommodation.propertyPhotos ' +
+  'accommodation.moveInDate accommodation.expectedStayMonths accommodation.roomAvailability ' +
+  'accommodation.furnishing';
 
 discoveryRouter.get('/', requireAuth, async (req, res, next) => {
   try {
     const currentUser = req.user!;
-    const rawPage = Number(req.query.page ?? 1);
-    const rawLimit = Number(req.query.limit ?? 10);
-    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
-    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(20, Math.floor(rawLimit)) : 10;
-
-    const requestedCity = typeof req.query.city === 'string' && req.query.city ? req.query.city : undefined;
-    const targetCity =
-      resolveCity(requestedCity) ?? resolveCity(currentUser.accommodation?.city);
-
-    const locality = typeof req.query.locality === 'string' && req.query.locality ? req.query.locality : undefined;
-    const intent = typeof req.query.intent === 'string' && req.query.intent ? req.query.intent : undefined;
-    const smoking = typeof req.query.smoking === 'string' && req.query.smoking ? req.query.smoking : undefined;
-    const dietary = typeof req.query.dietary === 'string' && req.query.dietary ? req.query.dietary : undefined;
-    const alcohol = typeof req.query.alcohol === 'string' && req.query.alcohol ? req.query.alcohol : undefined;
-    const pets = typeof req.query.pets === 'string' && req.query.pets ? req.query.pets : undefined;
-    const workArrangement =
-      typeof req.query.workArrangement === 'string' && req.query.workArrangement
-        ? req.query.workArrangement
-        : undefined;
-    const sleepSchedule =
-      typeof req.query.sleepSchedule === 'string' && req.query.sleepSchedule
-        ? req.query.sleepSchedule
-        : undefined;
-    const cleanliness =
-      typeof req.query.cleanliness === 'string' && req.query.cleanliness
-        ? req.query.cleanliness
-        : undefined;
-    const guestFrequency =
-      typeof req.query.guestFrequency === 'string' && req.query.guestFrequency
-        ? req.query.guestFrequency
-        : undefined;
-    const occupancy = req.query.occupancy ? Number(req.query.occupancy) : undefined;
-    const budgetMax = req.query.budgetMax ? Number(req.query.budgetMax) : undefined;
-    const radiusKm = req.query.radiusKm ? Number(req.query.radiusKm) : undefined;
-    const centerLat = req.query.centerLat ? Number(req.query.centerLat) : undefined;
-    const centerLng = req.query.centerLng ? Number(req.query.centerLng) : undefined;
-    const moveInBefore =
-      typeof req.query.moveInBefore === 'string' && req.query.moveInBefore
-        ? req.query.moveInBefore
-        : undefined;
+    const {
+      page, limit, city, locality, centerLat, centerLng, radiusKm, intent, occupancy,
+      occupancyMin, budgetMax, moveInBefore, smoking, dietary, alcohol, pets,
+      workArrangement, sleepSchedule, cleanliness, guestFrequency,
+    } = filters.parse(req.query);
+    const home = resolveCity(currentUser.accommodation?.city);
+    const targetCity = city ? resolveCity(city) : home;
+    const selected = resolveLocality(targetCity?.name, locality);
+    const sameCity = home && home.id === targetCity?.id;
+    const reference = centerLat !== undefined && centerLng !== undefined
+      ? { lat: centerLat, lng: centerLng }
+      : selected ?? (sameCity ? publicLocality(currentUser.accommodation) : undefined) ?? targetCity?.center;
+    if ((city && !targetCity) || (locality && !selected) || (radiusKm && !reference)) {
+      throw new z.ZodError([{
+        code: 'custom', message: 'Select a supported city and locality or a valid radius center',
+        path: [city && !targetCity ? 'city' : locality ? 'locality' : 'radiusKm'],
+      }]);
+    }
 
     const [outgoingInteractions, incomingBlocks, existingMatches] = await Promise.all([
-      InteractionModel.find({ fromUserId: currentUser._id }).select('toUserId'),
-      InteractionModel.find({ toUserId: currentUser._id, type: 'block' }).select('fromUserId'),
-      MatchModel.find({ users: currentUser._id }).select('users'),
+      InteractionModel.find({ fromUserId: currentUser._id }).select('toUserId -_id').lean(),
+      InteractionModel.find({ toUserId: currentUser._id, type: 'block' }).select('fromUserId -_id').lean(),
+      MatchModel.find({ users: currentUser._id }).select('users -_id').lean(),
     ]);
 
     const excludedIds = new Set<string>([currentUser._id.toString()]);
@@ -82,10 +99,12 @@ discoveryRouter.get('/', requireAuth, async (req, res, next) => {
     if (targetCity) {
       query['accommodation.city'] = targetCity.name;
     }
-    if (locality && (!radiusKm || !Number.isFinite(radiusKm))) {
-      query['accommodation.preferredLocalities'] = locality;
+    const ownIntent = currentUser.accommodation?.intent;
+    if (ownIntent === 'looking_for_room' || ownIntent === 'looking_for_flatmate') {
+      query['accommodation.intent'] = { $ne: ownIntent, ...(intent && { $eq: intent }) };
+    } else if (intent) {
+      query['accommodation.intent'] = intent;
     }
-    if (intent) query['accommodation.intent'] = intent;
     if (smoking) query['lifestyle.smoking.self'] = smoking;
     if (dietary) query['lifestyle.dietary.self'] = dietary;
     if (alcohol) query['lifestyle.alcohol.self'] = alcohol;
@@ -94,74 +113,101 @@ discoveryRouter.get('/', requireAuth, async (req, res, next) => {
     if (sleepSchedule) query['lifestyle.sleepSchedule.self'] = sleepSchedule;
     if (cleanliness) query['lifestyle.cleanliness.self'] = cleanliness;
     if (guestFrequency) query['lifestyle.guestFrequency.self'] = guestFrequency;
-    if (occupancy && Number.isFinite(occupancy)) query['accommodation.occupancy'] = occupancy;
-    if (budgetMax && !Number.isNaN(budgetMax)) {
+    if (occupancy) query['accommodation.occupancy'] = occupancy;
+    if (occupancyMin) query['accommodation.occupancy'] = { $gte: occupancyMin };
+    if (budgetMax !== undefined) {
       query['accommodation.budgetMin'] = { $lte: budgetMax };
     }
     if (moveInBefore) {
       query['accommodation.moveInDate'] = { $lte: moveInBefore };
     }
 
-    // Determine reference point for aerial radius filtering (never uses private user coordinates)
-    let referencePoint: LatLng | null = null;
-    if (
-      centerLat !== undefined &&
-      centerLng !== undefined &&
-      Number.isFinite(centerLat) &&
-      Number.isFinite(centerLng)
-    ) {
-      referencePoint = { lat: centerLat, lng: centerLng };
-    } else if (targetCity && locality) {
-      const locDef = resolveLocality(targetCity.name, locality);
-      if (locDef) referencePoint = { lat: locDef.lat, lng: locDef.lng };
-    } else if (targetCity && currentUser.accommodation?.preferredLocalities?.[0]) {
-      const locDef = resolveLocality(
-        targetCity.name,
-        currentUser.accommodation.preferredLocalities[0]
-      );
-      if (locDef) referencePoint = { lat: locDef.lat, lng: locDef.lng };
-    } else if (targetCity) {
-      referencePoint = targetCity.center;
+    const self = toCompatibilityProfile(currentUser);
+    if (targetCity && !sameCity && self.accommodation) {
+      self.accommodation = { ...self.accommodation, city: targetCity.name, preferredLocalities: [] };
     }
 
-    const candidates = await UserModel.find(query).limit(200);
-    const selfProfile = toCompatibilityProfile(currentUser);
-    if (requestedCity && targetCity && selfProfile.accommodation) {
-      selfProfile.accommodation = { ...selfProfile.accommodation, city: targetCity.name };
+    const distances = new Map<string, number>();
+    function score(candidate: Candidate) {
+      const acc = candidate.accommodation;
+      if (selected && !radiusKm && !acc?.preferredLocalities?.some(
+        name => resolveLocality(acc.city, name)?.id === selected.id
+      )) return;
+
+      const point = publicLocality(acc);
+      let distance: number | undefined;
+      if (reference && point) {
+        distance = distances.get(point.id);
+        if (distance === undefined) {
+          distance = haversineKmExact(reference, point);
+          distances.set(point.id, distance);
+        }
+      }
+      if (radiusKm && (distance === undefined || distance > radiusKm)) return;
+      const compatibility = calculateCompatibility(self, toCompatibilityProfile(candidate));
+      if (compatibility.constraintViolations.length) return;
+      return {
+        candidate, compatibility,
+        approximateDistanceKm: distance === undefined ? null : Math.round(distance * 10) / 10,
+      };
     }
 
-    const scoredWithDistance = candidates
-      .map((candidate) => {
-        const compatibility = calculateCompatibility(selfProfile, toCompatibilityProfile(candidate));
-        const primaryLocName = candidate.accommodation?.preferredLocalities?.[0];
-        const candidateLoc =
-          candidate.accommodation?.city && primaryLocName
-            ? resolveLocality(candidate.accommodation.city, primaryLocName)
-            : undefined;
-        const approximateDistanceKm =
-          referencePoint && candidateLoc
-            ? haversineKm(referencePoint, { lat: candidateLoc.lat, lng: candidateLoc.lng })
-            : null;
-        return { candidate, compatibility, approximateDistanceKm };
-      })
-      .filter((item) => item.compatibility.constraintViolations.length === 0)
-      .filter((item) => {
-        if (!radiusKm || !Number.isFinite(radiusKm) || !referencePoint) return true;
-        if (item.approximateDistanceKm === null) return false;
-        return item.approximateDistanceKm <= radiusKm;
-      })
-      .sort((a, b) => b.compatibility.overallScore - a.compatibility.overallScore);
+    const scan = () => UserModel.find(query).select(projection).sort({ _id: 1 })
+      .lean<Candidate[]>().cursor({ batchSize: 100 });
+    const start = (page - 1) * limit;
+    const end = start + limit;
+    const shallow = end <= 200;
+    const neighbourhoodCounts: Record<string, number> = Object.create(null);
+    type Result = NonNullable<ReturnType<typeof score>>;
+    const buckets = Array.from({ length: 101 }, () => ({ count: 0, best: [] as Result[] }));
+    let total = 0;
+    let lowest = 100;
 
-    const neighbourhoodCounts: Record<string, number> = {};
-    for (const item of scoredWithDistance) {
-      for (const loc of item.candidate.accommodation?.preferredLocalities ?? []) {
-        neighbourhoodCounts[loc] = (neighbourhoodCounts[loc] ?? 0) + 1;
+    // The cursor breaks ties by ID. Evict the latest ID at the lowest retained score.
+    for await (const candidate of scan()) {
+      const item = score(candidate);
+      if (!item) continue;
+      total++;
+      const rank = item.compatibility.overallScore;
+      const bucket = buckets[rank]!;
+      bucket.count++;
+      for (const name of candidate.accommodation?.preferredLocalities ?? []) {
+        const key = resolveLocality(candidate.accommodation?.city, name)?.name ?? name;
+        neighbourhoodCounts[key] = (neighbourhoodCounts[key] ?? 0) + 1;
+      }
+      if (!shallow || (total > end && rank <= lowest)) continue;
+      bucket.best.push(item);
+      lowest = Math.min(lowest, rank);
+      if (total > end) {
+        buckets[lowest]!.best.pop();
+        while (!buckets[lowest]!.best.length) lowest++;
       }
     }
 
-    const total = scoredWithDistance.length;
-    const start = (page - 1) * limit;
-    const paginated = scoredWithDistance.slice(start, start + limit).map((item) => ({
+    let results: Result[] = [];
+    if (shallow) {
+      results = buckets.reverse().flatMap(bucket => bucket.best).slice(start);
+    } else if (start < total) {
+      // Each score owns a consecutive range of global positions, in ascending ID order.
+      const offsets: number[] = [];
+      let offset = 0;
+      for (let i = 100; i >= 0; i--) {
+        offsets[i] = offset;
+        offset += buckets[i]!.count;
+      }
+      let collected = 0;
+      for await (const candidate of scan()) {
+        const item = score(candidate);
+        if (!item) continue;
+        const rank = item.compatibility.overallScore;
+        const position = offsets[rank]!;
+        offsets[rank] = position + 1;
+        if (position < start || position >= end) continue;
+        results[position - start] = item;
+        if (++collected === Math.min(limit, total - start)) break;
+      }
+    }
+    const paginated = results.filter(Boolean).map(item => ({
       profile: serializePublicCandidate(item.candidate),
       compatibility: item.compatibility,
       approximateDistanceKm: item.approximateDistanceKm,

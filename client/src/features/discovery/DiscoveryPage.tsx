@@ -117,7 +117,7 @@ export function DiscoveryPage() {
   if (budgetMax) queryParams.set('budgetMax', budgetMax);
   if (moveInBefore) queryParams.set('moveInBefore', moveInBefore);
   if (intent) queryParams.set('intent', intent);
-  if (occupancy) queryParams.set('occupancy', occupancy);
+  if (occupancy) queryParams.set(occupancy === '4' ? 'occupancyMin' : 'occupancy', occupancy);
   if (dietary) queryParams.set('dietary', dietary);
   if (smoking) queryParams.set('smoking', smoking);
   if (alcohol) queryParams.set('alcohol', alcohol);
@@ -149,31 +149,19 @@ export function DiscoveryPage() {
     areaCenter ? 'area' : '',
   ].filter(Boolean).length;
 
+  const limit = 10;
+  const page = Math.floor(activeIndex / limit) + 1;
+  queryParams.set('page', String(page));
+  queryParams.set('limit', String(limit));
+
   const { data, isLoading, isError } = useQuery<DiscoveryResponse>({
-    queryKey: [
-      'discovery',
-      city,
-      locality,
-      radiusKm,
-      budgetMax,
-      moveInBefore,
-      intent,
-      occupancy,
-      dietary,
-      smoking,
-      alcohol,
-      pets,
-      workArrangement,
-      sleepSchedule,
-      cleanliness,
-      guestFrequency,
-      areaCenter,
-    ],
+    queryKey: ['discovery', queryParams.toString()],
     queryFn: () => apiRequest<DiscoveryResponse>(`/api/discovery?${queryParams.toString()}`),
   });
 
   const items = data?.items ?? [];
-  const currentItem = items[activeIndex];
+  const total = data?.pagination.total ?? 0;
+  const currentItem = items[activeIndex % limit];
 
   useEffect(() => {
     setActiveIndex(0);
@@ -197,10 +185,10 @@ export function DiscoveryPage() {
   ]);
 
   useEffect(() => {
-    if (activeIndex >= items.length && items.length > 0) {
-      setActiveIndex(items.length - 1);
+    if (data && activeIndex >= total) {
+      setActiveIndex(Math.max(0, total - 1));
     }
-  }, [items.length, activeIndex]);
+  }, [data, total, activeIndex]);
 
   useEffect(() => {
     if (!currentItem) return;
@@ -296,7 +284,7 @@ export function DiscoveryPage() {
         <div>
           <h2 className="font-semibold text-sm text-charcoal">Filters</h2>
           <p className="text-[11px] text-muted">
-            {items.length} result{items.length === 1 ? '' : 's'}
+            {total} result{total === 1 ? '' : 's'}
             {activeFilterCount > 0 ? ` · ${activeFilterCount} active` : ''}
           </p>
         </div>
@@ -506,7 +494,7 @@ export function DiscoveryPage() {
             Discover in {city}
           </h1>
           <p className="text-xs text-muted">
-            {items.length} compatible profile{items.length === 1 ? '' : 's'}
+            {total} compatible profile{total === 1 ? '' : 's'}
             {currentItem?.approximateDistanceKm !== null && currentItem?.approximateDistanceKm !== undefined
               ? ` · ~${currentItem.approximateDistanceKm} km aerial`
               : ''}
@@ -593,7 +581,7 @@ export function DiscoveryPage() {
                 </div>
               )}
 
-              {!isLoading && !isError && items.length === 0 && (
+              {!isLoading && !isError && total === 0 && (
                 <div className="bg-surface border border-border rounded-xl p-10 text-center space-y-3">
                   <h2 className="font-serif text-xl text-charcoal">
                     No matching profiles in {city}
@@ -617,7 +605,7 @@ export function DiscoveryPage() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs text-muted">
                     <span>
-                      Profile {activeIndex + 1} of {items.length}
+                      Profile {activeIndex + 1} of {total}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -631,8 +619,8 @@ export function DiscoveryPage() {
                       </button>
                       <button
                         type="button"
-                        disabled={activeIndex >= items.length - 1}
-                        onClick={() => setActiveIndex((i) => Math.min(items.length - 1, i + 1))}
+                        disabled={activeIndex >= total - 1}
+                        onClick={() => setActiveIndex((i) => Math.min(total - 1, i + 1))}
                         className="p-1.5 rounded-lg border border-border bg-surface disabled:opacity-40 hover:bg-sand"
                         aria-label="Next profile"
                       >
