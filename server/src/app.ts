@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
+import { connectDb } from './config/db.js';
 import { env } from './config/env.js';
 import { csrfProtection } from './middleware/auth.js';
 import { agreementsRouter } from './modules/agreements/agreements.routes.js';
@@ -15,6 +16,19 @@ import { errorHandler } from './utils/errors.js';
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', 1);
+
+  const allowedOrigins = new Set(
+    env.CLIENT_ORIGIN.split(',')
+      .map((o) => o.trim())
+      .filter(Boolean)
+  );
+  if (process.env.VERCEL_URL) {
+    allowedOrigins.add(`https://${process.env.VERCEL_URL}`);
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    allowedOrigins.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
 
   app.use(
     helmet({
@@ -24,7 +38,13 @@ export function createApp() {
   );
   app.use(
     cors({
-      origin: env.CLIENT_ORIGIN,
+      origin: (origin, cb) => {
+        if (!origin || allowedOrigins.has(origin)) {
+          cb(null, true);
+          return;
+        }
+        cb(new Error('Not allowed by CORS'));
+      },
       credentials: true,
     })
   );
@@ -34,6 +54,16 @@ export function createApp() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'vibelease-api' });
+  });
+
+  // Ensure MongoDB is connected before handling API routes in serverless environments
+  app.use('/api', async (_req, _res, next) => {
+    try {
+      await connectDb(env.MONGODB_URI);
+      next();
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.use(csrfProtection);

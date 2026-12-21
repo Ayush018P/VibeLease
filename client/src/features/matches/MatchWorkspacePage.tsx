@@ -130,20 +130,30 @@ export function MatchWorkspacePage() {
     }
   }, [agreementRes]);
 
+  const disableSocket =
+    import.meta.env.VITE_DISABLE_SOCKET === 'true' ||
+    window.location.hostname.endsWith('.vercel.app');
+
   // Load initial message history
   useEffect(() => {
     if (!matchId) return;
-    apiRequest<{ messages: ChatMessage[]; hasMore: boolean }>(`/api/messages/${matchId}?limit=30`)
-      .then((res) => {
-        setMessages(res.messages);
-        setHasMoreMessages(res.hasMore);
-      })
-      .catch(() => {});
-  }, [matchId]);
+    const load = () => {
+      apiRequest<{ messages: ChatMessage[]; hasMore: boolean }>(`/api/messages/${matchId}?limit=30`)
+        .then((res) => {
+          setMessages(res.messages);
+          setHasMoreMessages(res.hasMore);
+        })
+        .catch(() => {});
+    };
+    load();
+    if (!disableSocket) return;
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  }, [matchId, disableSocket]);
 
   // Socket.IO connection
   useEffect(() => {
-    if (!matchId) return;
+    if (!matchId || disableSocket) return;
     const s = io({ withCredentials: true, transports: ['websocket', 'polling'] });
     setSocket(s);
 

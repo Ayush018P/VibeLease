@@ -26,22 +26,26 @@ import {
   toCompatibilityProfile,
 } from './user.serializer.js';
 
+const isServerless = process.env.VERCEL === '1';
 const uploadDir = path.resolve(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadDir)) {
+if (!isServerless && !fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, uploadDir),
-    filename: (_req, file, cb) => {
-      const ext = file.mimetype === 'image/png' ? '.png' : file.mimetype === 'image/webp' ? '.webp' : '.jpg';
-      cb(null, `${crypto.randomUUID()}${ext}`);
-    },
-  }),
-  limits: { fileSize: 3 * 1024 * 1024 },
+  storage: isServerless
+    ? multer.memoryStorage()
+    : multer.diskStorage({
+        destination: (_req, _file, cb) => cb(null, uploadDir),
+        filename: (_req, file, cb) => {
+          const ext =
+            file.mimetype === 'image/png' ? '.png' : file.mimetype === 'image/webp' ? '.webp' : '.jpg';
+          cb(null, `${crypto.randomUUID()}${ext}`);
+        },
+      }),
+  limits: { fileSize: isServerless ? 1024 * 1024 : 3 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (!ALLOWED_MIME_TYPES.has(file.mimetype)) {
       cb(new AppError(400, 'Only JPEG, PNG, and WebP images are allowed', 'INVALID_FILE_TYPE'));
@@ -245,7 +249,9 @@ usersRouter.post('/me/photo', requireAuth, upload.single('photo'), async (req, r
       throw new AppError(400, 'No image file provided', 'NO_FILE');
     }
     const user = req.user!;
-    const photoUrl = `/uploads/${req.file.filename}`;
+    const photoUrl = isServerless
+      ? `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
+      : `/uploads/${req.file.filename}`;
     user.basic = {
       firstName: user.basic?.firstName ?? '',
       age: user.basic?.age ?? 18,

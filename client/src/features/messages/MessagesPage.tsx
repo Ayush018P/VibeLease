@@ -51,21 +51,31 @@ export function MessagesPage() {
   const activeMatchId = paramMatchId || matches[0]?.id || '';
   const activeMatch = matches.find((m) => m.id === activeMatchId);
 
-  useEffect(() => {
-    if (!activeMatchId) return;
-    apiRequest<{ messages: ChatMessage[]; hasMore: boolean }>(
-      `/api/messages/${activeMatchId}?limit=30`
-    )
-      .then((res) => {
-        setMessages(res.messages);
-        setHasMore(res.hasMore);
-        void queryClient.invalidateQueries({ queryKey: ['matches'] });
-      })
-      .catch(() => {});
-  }, [activeMatchId, queryClient]);
+  const disableSocket =
+    import.meta.env.VITE_DISABLE_SOCKET === 'true' ||
+    window.location.hostname.endsWith('.vercel.app');
 
   useEffect(() => {
     if (!activeMatchId) return;
+    const loadMessages = () => {
+      apiRequest<{ messages: ChatMessage[]; hasMore: boolean }>(
+        `/api/messages/${activeMatchId}?limit=30`
+      )
+        .then((res) => {
+          setMessages(res.messages);
+          setHasMore(res.hasMore);
+          void queryClient.invalidateQueries({ queryKey: ['matches'] });
+        })
+        .catch(() => {});
+    };
+    loadMessages();
+    if (!disableSocket) return;
+    const timer = setInterval(loadMessages, 5000);
+    return () => clearInterval(timer);
+  }, [activeMatchId, queryClient, disableSocket]);
+
+  useEffect(() => {
+    if (!activeMatchId || disableSocket) return;
     const s = io({ withCredentials: true, transports: ['websocket', 'polling'] });
     setSocket(s);
 
@@ -204,7 +214,7 @@ export function MessagesPage() {
                     {activeMatch.otherUser.basic.firstName}, {activeMatch.otherUser.basic.age}
                   </p>
                   <p className="text-[11px] text-muted">
-                    {connected ? 'Live connected' : 'Connecting...'}
+                    {disableSocket ? 'REST sync' : connected ? 'Live connected' : 'Connecting...'}
                   </p>
                 </div>
               </div>
